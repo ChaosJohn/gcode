@@ -1,0 +1,24 @@
+docs/port/PARITY_M2.md
+  h_24be5f9e02d8b0 1287-1323
+internal/agent/agent.go
+  h_24be5f9e02d8b0 135-138,475-489
+internal/tui/chat.go
+  h_24be5f9e02d8b0 102-128
+internal/tui/commands.go
+  h_24be5f9e02d8b0 1-271
+internal/tui/commands_test.go
+  h_24be5f9e02d8b0 1-244
+internal/tui/tui.go
+  h_24be5f9e02d8b0 211-212,214-226,231,233,235-237,442-453,618
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "305378d90d7b645d4500a38d16961cde394e1f65",
+  "prompts": {},
+  "humans": {
+    "h_24be5f9e02d8b0": {
+      "author": "Chaos John <chaosjohn.yjh@iclpud.com>"
+    }
+  }
+}
