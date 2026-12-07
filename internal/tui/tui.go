@@ -208,18 +208,33 @@ func (m *Model) pushAssistantLines(text string) {
 }
 
 // pushNotice renders a multi-line diagnostic into the transcript so long
-// provider/config errors stay readable (the status bar truncates).
+// provider/config errors stay readable (the status bar truncates). Only the
+// first line carries the warning marker.
 func (m *Model) pushNotice(text string) {
-	width := m.cols - 10
+	m.pushWrapped(text, "  ⚠ ", "    ")
+}
+
+// pushInfo renders informational output (command listings) without a warning
+// marker.
+func (m *Model) pushInfo(text string) {
+	m.pushWrapped(text, "  ", "  ")
+}
+
+// pushWrapped wraps text to the window and appends it to the log, using
+// firstPrefix for the initial row and restPrefix for continuations.
+func (m *Model) pushWrapped(text, firstPrefix, restPrefix string) {
+	width := m.cols - 10 - visibleLen(firstPrefix)
 	if width < 20 {
 		width = 40
 	}
 	for i, line := range wrapLine(text, width) {
+		prefix := restPrefix
 		if i == 0 {
-			line = "⚠ " + line
+			prefix = firstPrefix
 		}
-		m.log = append(m.log, logEntry{kind: "plain", text: "  " + line})
-		m.transcript = append(m.transcript, "  "+line)
+		rendered := prefix + line
+		m.log = append(m.log, logEntry{kind: "plain", text: rendered})
+		m.transcript = append(m.transcript, rendered)
 	}
 	m.wake()
 }
@@ -424,7 +439,18 @@ func (m *Model) handleKey(key string) {
 				m.input = string(runes[:len(runes)-1])
 			}
 		case "enter":
-			if strings.TrimSpace(m.input) == "" || m.generating {
+			if strings.TrimSpace(m.input) == "" {
+				return
+			}
+			if isCommandInput(m.input) {
+				// Commands dispatch even mid-turn (upstream parity: /cancel
+				// must work while generating).
+				pending := m.input
+				m.input = ""
+				m.runCommand(pending)
+				return
+			}
+			if m.generating {
 				return
 			}
 			if m.chatAgent == nil {
@@ -589,7 +615,7 @@ func (m *Model) render() {
 	case status == "" && m.mode == viewSessionList:
 		status = "↑/k ↓/j move · enter open · n new chat · r refresh · ctrl-c quit"
 	case status == "" && m.mode == viewChat:
-		status = "type a message · enter send · esc sessions · ↑↓ scroll"
+		status = "type a message (or /help) · enter send · esc sessions · ↑↓ scroll"
 	}
 	out.WriteString("\x1b[2m" + pad(" "+status, m.cols) + "\x1b[0m\r\n")
 	if m.mode == viewChat {

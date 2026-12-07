@@ -132,6 +132,10 @@ var ErrNoProvider = errors.New("no provider configured")
 // boundary. Safe to call from any goroutine.
 func (a *Agent) Interrupt() { a.interruptFlag.Store(true) }
 
+// InterruptRequested reports whether an interrupt is pending for the
+// running turn (used by hosts and tests; cleared when a turn starts).
+func (a *Agent) InterruptRequested() bool { return a.interruptFlag.Load() }
+
 func (a *Agent) RunOnce(userMessage string) (string, error) {
 	a.interruptFlag.Store(false)
 	a.LastInterrupted = false
@@ -466,6 +470,21 @@ func firstLine(text string) string {
 		text = string(runes[:200]) + "..."
 	}
 	return text
+}
+
+// CompactNow applies the same compaction the context-limit path uses, for
+// the manual /compact command. Returns nil when there is nothing to drop.
+func (a *Agent) CompactNow() (*CompactOutcome, error) {
+	outcome, err := a.autoCompact()
+	if err != nil || outcome == nil {
+		return outcome, err
+	}
+	merged := make([]types.Message, 0, len(outcome.Kept)+1)
+	merged = append(merged, outcome.SummaryUserMessage)
+	merged = append(merged, outcome.Kept...)
+	a.Messages = merged
+	a.UnlockTools()
+	return outcome, nil
 }
 
 // autoCompact summarizes everything except the recent-turn suffix. Returns

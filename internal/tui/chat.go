@@ -99,6 +99,33 @@ func BuildChatAgent(m *Model, store *sessionstore.Store) error {
 	return nil
 }
 
+// rebuildFromAgent re-renders the transcript from the agent's current
+// message list (used after /compact and /clear).
+func (m *Model) rebuildFromAgent() {
+	if m.chatAgent == nil {
+		return
+	}
+	for _, message := range m.chatAgent.Messages {
+		text := ""
+		for _, block := range message.Content {
+			if block.Text != nil {
+				text += *block.Text
+			}
+		}
+		if text == "" {
+			continue
+		}
+		if message.Role == types.RoleUser {
+			m.log = append(m.log, logEntry{kind: "user", text: text})
+			m.pushUserEchoLines(text)
+		} else {
+			m.log = append(m.log, logEntry{kind: "assistant", text: text})
+			m.pushAssistantLines(text)
+		}
+	}
+	m.rebuildTranscript()
+}
+
 // ChatTurn runs one turn and persists the transcript.
 func ChatTurn(m *Model, prompt string) (string, error) {
 	if m.chatAgent == nil {

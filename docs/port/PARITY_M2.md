@@ -1284,3 +1284,40 @@ BuildProvider(nil, …) 直接解引用 cfg.Provider —— TUI 恰好在 cfgErr
 偏差：`OPENAI_API_KEY` 兜底是我们既有的便利行为（上游 named provider 无此
 回退），保留但排在最后；env 文件额外容忍 `export ` 前缀；`env_file` 仅检查
 `KEY=` 形式（与上游一致）。
+
+## M5 批次十八：斜杠命令 + 模型切换
+
+移植 jcode-tui 命令注册表的实用子集（名字/别名/帮助文案对齐
+`state_ui_input_helpers::REGISTERED_COMMANDS`）：
+
+| 命令 | 别名 | 行为 |
+|---|---|---|
+| `/help` | `/?` `/commands` | 命令清单 + 键位表 |
+| `/model` | `/models` | 无参列出目录（当前标 `*`）；`/model <name>` 切换；`/model <N>` 按目录序号切换；无目录的 provider 提示自由切换 |
+| `/compact` | — | 立即压缩上下文（复用 autoCompact 的切片与摘要），重建转写 |
+| `/clear` | — | 清空会话历史（内存 + 落盘） |
+| `/cls` | `/clear-view` | 只清视图，保留上下文 |
+| `/sessions` | `/resume` | 列出最近会话 |
+| `/cancel` | — | 中断进行中的回合 |
+| `/quit` | `/exit` | 退出 |
+
+实现要点：
+
+1. 输入以 `/` 开头即按命令分发（`//` 开头的仍按普通消息），命令在
+   **主循环**执行，可直接改模型状态；命令**在生成中也可用**
+   （上游语义：`/cancel` 必须能在回合进行时生效）。
+2. Agent 新增 `CompactNow()`（手动压缩，应用摘要 + 保留后缀 + 解锁工具
+   快照）与 `InterruptRequested()`（供宿主/测试观察中断请求）。
+3. `/model` 切换后同步更新表头 model 名并写入会话 `model` 字段落盘。
+4. 命令输出分为**信息**（`pushInfo`，无前缀）与**诊断**（`pushNotice`，
+   首行 `⚠`、续行缩进）——修掉了长错误逐行重复告警符的问题。
+5. 测试：命令识别、别名（含大小写）、未知命令提示、模型列出/按名切换/
+   按序号切换/越界/无目录提示、`/clear` 与 `/cls` 的语义差异
+   （上下文与落盘历史）、`/compact` 短历史与长历史、`/cancel` 空闲与
+   运行态、`/quit` 事件。真 PTY 实测 `/help` 渲染与 `/model` 切换。
+   全仓 gate 通过。
+
+偏差：未移植依赖 TUI 深度设施的其余命令（/rewind /plan /review
+/agents /colors /hotkeys /voice /ssh /git /commit 系列 /splitview
+/swarm 系列等），它们需要面板、编辑器或子代理编排；命令自动补全、
+命令历史（↑ 召回）尚未实现。
