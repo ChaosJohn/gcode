@@ -56,6 +56,7 @@ func BuildChatAgent(m *Model, store *sessionstore.Store) error {
 		m.modelName = providerInstance.Model()
 	} else {
 		m.modelErr = fmt.Sprintf("provider unavailable: %v", err)
+		m.explained = false
 		m.modelName = ""
 		m.handle = store
 		m.chatAgent = nil
@@ -94,6 +95,7 @@ func BuildChatAgent(m *Model, store *sessionstore.Store) error {
 	m.handle = store
 	m.chatAgent = agentInstance
 	m.modelErr = ""
+	m.explained = false
 	return nil
 }
 

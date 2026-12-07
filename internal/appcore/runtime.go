@@ -15,6 +15,7 @@ import (
 	"github.com/ChaosJohn/gcode/internal/agent"
 	"github.com/ChaosJohn/gcode/internal/auth"
 	"github.com/ChaosJohn/gcode/internal/base/config"
+	"github.com/ChaosJohn/gcode/internal/credentials"
 	"github.com/ChaosJohn/gcode/internal/provider"
 	"github.com/ChaosJohn/gcode/internal/provider/anthropic"
 	"github.com/ChaosJohn/gcode/internal/provider/gemini"
@@ -104,17 +105,28 @@ func BuildProvider(cfg *config.Config, sessionID string) (provider.Provider, err
 // "responses"|"chat-completions" — default chat-completions for
 // openai-compatible), plus passthrough types claude/codex/gemini.
 func buildNamedProvider(name string, named config.NamedProviderConfig, model string) (provider.Provider, error) {
-	apiKey := ""
-	if named.APIKey != nil {
-		apiKey = strings.TrimSpace(*named.APIKey)
-	}
+	envKey, envFile := "", ""
 	if named.APIKeyEnv != nil {
-		if env := strings.TrimSpace(os.Getenv(*named.APIKeyEnv)); env != "" {
-			apiKey = env
+		envKey = strings.TrimSpace(*named.APIKeyEnv)
+	}
+	if named.EnvFile != nil {
+		envFile = strings.TrimSpace(*named.EnvFile)
+	}
+	// Ported load_api_key_from_env_or_config: process env, then env file.
+	resolved := credentials.ResolveKey(envKey, envFile)
+	apiKey := resolved.Value
+	keySource := resolved.Source
+	if apiKey == "" && named.APIKey != nil {
+		if inline, ok := credentials.CleanValue(*named.APIKey); ok {
+			apiKey = inline
+			keySource = "inline api_key"
 		}
 	}
 	if apiKey == "" {
-		apiKey = strings.TrimSpace(os.Getenv("OPENAI_API_KEY"))
+		if fallback, ok := credentials.CleanValue(os.Getenv("OPENAI_API_KEY")); ok {
+			apiKey = fallback
+			keySource = "env OPENAI_API_KEY"
+		}
 	}
 	wire := "chat-completions"
 	if named.API != nil && strings.TrimSpace(*named.API) != "" {
@@ -123,20 +135,47 @@ func buildNamedProvider(name string, named config.NamedProviderConfig, model str
 	if named.DefaultModel != nil && model == "" {
 		model = *named.DefaultModel
 	}
+	authMode := config.NamedAuthBearer
+	if named.Auth != "" {
+		authMode = named.Auth
+	}
+	requiresKey := true
+	if named.RequiresAPIKey != nil {
+		requiresKey = *named.RequiresAPIKey
+	}
+	authHeader := ""
+	if named.AuthHeader != nil {
+		authHeader = strings.TrimSpace(*named.AuthHeader)
+	}
+	keyless := authMode == config.NamedAuthNone || (authMode == config.NamedAuthBearer && !requiresKey)
+	if authMode == config.NamedAuthHeader && authHeader == "" {
+		return nil, fmt.Errorf("provider %q: auth = \"header\" requires auth_header", name)
+	}
+
 	switch strings.ToLower(string(named.ProviderType)) {
 	case "", "openai-compatible":
 		if named.BaseURL == "" {
 			return nil, fmt.Errorf("provider %q: base_url is required for openai-compatible", name)
 		}
-		if apiKey == "" {
-			return nil, fmt.Errorf("provider %q: no api key (set api_key, api_key_env, or OPENAI_API_KEY)", name)
+		if apiKey == "" && !keyless {
+			return nil, credentials.MissingKeyError(name, envKey, envFile,
+				resolved.Checked, requiresKey)
 		}
-		return provider.NewOpenAI(model, provider.OpenAIOptions{
+		_ = keySource
+		options := provider.OpenAIOptions{
 			WireAPI: wire, BaseURL: named.BaseURL, APIKey: apiKey,
-			Credentials: func() (*openai.CodexCredentials, error) {
-				return &openai.CodexCredentials{AccessToken: apiKey}, nil
-			},
-		}), nil
+			Headers: named.Headers,
+		}
+		if keyless {
+			options.NoAuth = true
+		}
+		if authMode == config.NamedAuthHeader {
+			options.AuthHeader = authHeader
+		}
+		options.Credentials = func() (*openai.CodexCredentials, error) {
+			return &openai.CodexCredentials{AccessToken: apiKey}, nil
+		}
+		return provider.NewOpenAI(model, options), nil
 	case "anthropic-compatible":
 		return buildClaude(model, "named-"+name)
 	case "gemini":

@@ -119,6 +119,13 @@ type OpenAIOptions struct {
 	BaseURL string
 	// APIKey overrides credential resolution with a static bearer key.
 	APIKey string
+	// AuthHeader names the header carrying APIKey (empty = Authorization with
+	// a Bearer prefix).
+	AuthHeader string
+	// NoAuth sends no credential header (keyless local endpoints).
+	NoAuth bool
+	// Headers are extra request headers sent with every request.
+	Headers map[string]string
 }
 
 // OpenAI is the codex provider adapter.
@@ -192,7 +199,9 @@ func (o *OpenAI) Complete(turn TurnRequest, emit func(types.StreamEvent) error) 
 		}
 		chatOptions := openai.ChatCompletionsOptions{
 			Model: model, BaseURL: baseURL, APIKey: apiKey,
-			System: turn.System, Messages: turn.Messages, Tools: turn.Tools,
+			AuthHeader: o.options.AuthHeader, NoAuth: o.options.NoAuth,
+			Headers: o.options.Headers,
+			System:  turn.System, Messages: turn.Messages, Tools: turn.Tools,
 			Emit: emit,
 		}
 		if turn.MaxTokensOverride != nil {

@@ -338,3 +338,43 @@ func (p *panickingProvider) Complete(turn provider.TurnRequest,
 	emit func(types.StreamEvent) error) error {
 	panic("provider exploded")
 }
+
+// A provider failure renders its full reason in the transcript (the status
+// bar is too narrow for the fix hint) and explains the blocked send once.
+func TestNewChatExplainsProviderFailure(t *testing.T) {
+	m, _ := testModel(t)
+	home := mHome(t)
+	config := "[providers.broken]\nprovider_type = \"openai-compatible\"\n" +
+		"base_url = \"https://example.test/v1\"\napi_key_env = \"BROKEN_KEY\"\n"
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GCODE_PROVIDER", "broken")
+	t.Setenv("BROKEN_KEY", "")
+	t.Setenv("OPENAI_API_KEY", "")
+	m.newChat()
+	if m.mode != viewChat || m.chatAgent != nil {
+		t.Fatalf("mode=%v agent=%v", m.mode, m.chatAgent)
+	}
+	joined := strings.Join(m.transcript, "\n")
+	// Rows are wrapped, so match on space-collapsed text.
+	collapsed := strings.Join(strings.Fields(joined), " ")
+	for _, want := range []string{
+		"provider unavailable", "BROKEN_KEY", `auth = "none"`,
+		"requires_api_key = false",
+	} {
+		if !strings.Contains(collapsed, want) {
+			t.Fatalf("transcript missing %q:\n%s", want, joined)
+		}
+	}
+	// Entering a message reports the block and does not duplicate the notice.
+	before := strings.Count(joined, "provider unavailable:")
+	m.input = "hello"
+	m.handleKey("enter")
+	if !strings.Contains(m.statusMsg, "cannot send") {
+		t.Fatalf("status = %q", m.statusMsg)
+	}
+	if after := strings.Count(strings.Join(m.transcript, "\n"), "provider unavailable:"); after != before {
+		t.Fatalf("notice duplicated: %d -> %d", before, after)
+	}
+}

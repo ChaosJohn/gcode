@@ -174,3 +174,62 @@ func TestChatCompletionsHTTPError(t *testing.T) {
 		t.Fatalf("error: %v", err)
 	}
 }
+
+// Auth modes: no credential header for keyless endpoints, a custom header
+// for header auth, and extra configured headers on every request.
+func TestChatCompletionsAuthModes(t *testing.T) {
+	sse := "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n"
+	capture := func(check func(r *http.Request) bool) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !check(r) {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte(sse))
+		}))
+	}
+
+	// NoAuth: no Authorization header at all, extra headers still sent.
+	server := capture(func(r *http.Request) bool {
+		return r.Header.Get("Authorization") == "" &&
+			r.Header.Get("X-Provider") == "csi"
+	})
+	err := ChatCompletionsStream(ChatCompletionsOptions{
+		Model: "m", BaseURL: server.URL, NoAuth: true,
+		Headers: map[string]string{"X-Provider": "csi"},
+		Emit:    func(types.StreamEvent) error { return nil },
+	})
+	server.Close()
+	if err != nil {
+		t.Fatalf("no-auth request failed: %v", err)
+	}
+
+	// AuthHeader: the key rides in the named header without a Bearer prefix.
+	server = capture(func(r *http.Request) bool {
+		return r.Header.Get("api-key") == "sk-raw" &&
+			r.Header.Get("Authorization") == ""
+	})
+	err = ChatCompletionsStream(ChatCompletionsOptions{
+		Model: "m", BaseURL: server.URL, APIKey: "sk-raw",
+		AuthHeader: "api-key",
+		Emit:       func(types.StreamEvent) error { return nil },
+	})
+	server.Close()
+	if err != nil {
+		t.Fatalf("header-auth request failed: %v", err)
+	}
+
+	// Default: Bearer authorization.
+	server = capture(func(r *http.Request) bool {
+		return r.Header.Get("Authorization") == "Bearer sk-bearer"
+	})
+	err = ChatCompletionsStream(ChatCompletionsOptions{
+		Model: "m", BaseURL: server.URL, APIKey: "sk-bearer",
+		Emit: func(types.StreamEvent) error { return nil },
+	})
+	server.Close()
+	if err != nil {
+		t.Fatalf("bearer request failed: %v", err)
+	}
+}

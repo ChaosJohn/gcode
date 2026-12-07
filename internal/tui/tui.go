@@ -51,6 +51,7 @@ type Model struct {
 	chatAgent   *agent.Agent
 	modelName   string
 	modelErr    string     // non-empty: provider failed; sending is blocked
+	explained   bool       // provider failure already rendered in the log
 	log         []logEntry // originals, for re-wrapping on resize
 	transcript  []string
 	input       string
@@ -204,6 +205,31 @@ func (m *Model) pushAssistantLines(text string) {
 			m.transcript = append(m.transcript, "  "+line)
 		}
 	}
+}
+
+// pushNotice renders a multi-line diagnostic into the transcript so long
+// provider/config errors stay readable (the status bar truncates).
+func (m *Model) pushNotice(text string) {
+	width := m.cols - 10
+	if width < 20 {
+		width = 40
+	}
+	for i, line := range wrapLine(text, width) {
+		if i == 0 {
+			line = "⚠ " + line
+		}
+		m.log = append(m.log, logEntry{kind: "plain", text: "  " + line})
+		m.transcript = append(m.transcript, "  "+line)
+	}
+	m.wake()
+}
+
+// explainProviderFailure reports an unusable provider: full reason in the
+// transcript, short reminder in the status bar.
+func (m *Model) explainProviderFailure(err error) {
+	m.explained = true
+	m.pushNotice("provider unavailable: " + err.Error())
+	m.statusMsg = "provider unavailable — see the message above; fix with `gcode doctor`"
 }
 
 // pushUserEcho records the user prompt and renders it wrapped.
@@ -405,6 +431,10 @@ func (m *Model) handleKey(key string) {
 				// Provider never assembled: say why instead of ignoring the key.
 				if m.modelErr != "" {
 					m.statusMsg = "cannot send — " + m.modelErr
+					if !m.explained {
+						m.explained = true
+						m.pushNotice(m.modelErr)
+					}
 				} else {
 					m.statusMsg = "cannot send — no chat session attached"
 				}
@@ -436,7 +466,7 @@ func (m *Model) newChat() {
 	if err := BuildChatAgent(m, store); err != nil {
 		m.mode = viewChat
 		m.scrollBack = 0
-		m.statusMsg = "provider unavailable: " + err.Error()
+		m.explainProviderFailure(err)
 		return
 	}
 	m.mode = viewChat
@@ -459,7 +489,7 @@ func (m *Model) openSelected() {
 	m.mode = viewChat
 	m.scrollBack = 0
 	if buildErr != nil {
-		m.statusMsg = "provider unavailable: " + buildErr.Error()
+		m.explainProviderFailure(buildErr)
 		return
 	}
 	m.statusMsg = ""

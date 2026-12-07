@@ -19,6 +19,8 @@ import (
 	"github.com/ChaosJohn/gcode/internal/agent"
 	"github.com/ChaosJohn/gcode/internal/appcore"
 	"github.com/ChaosJohn/gcode/internal/auth"
+	"github.com/ChaosJohn/gcode/internal/base/config"
+	"github.com/ChaosJohn/gcode/internal/credentials"
 	"github.com/ChaosJohn/gcode/internal/mcp"
 	"github.com/ChaosJohn/gcode/internal/server"
 	"github.com/ChaosJohn/gcode/internal/types"
@@ -133,6 +135,46 @@ func runResume(args []string, stdout, stderr io.Writer) int {
 
 // runDoctor implements `gcode doctor`: static environment diagnostics, no
 // network calls.
+// namedProviderKeyStatus renders where a named provider's key resolves from
+// (or why it is missing), without ever printing the secret.
+func namedProviderKeyStatus(named config.NamedProviderConfig) string {
+	envKey, envFile := "", ""
+	if named.APIKeyEnv != nil {
+		envKey = strings.TrimSpace(*named.APIKeyEnv)
+	}
+	if named.EnvFile != nil {
+		envFile = strings.TrimSpace(*named.EnvFile)
+	}
+	if named.Auth == config.NamedAuthNone ||
+		(named.RequiresAPIKey != nil && !*named.RequiresAPIKey) {
+		return "no key required (auth = none)"
+	}
+	resolved := credentials.ResolveKey(envKey, envFile)
+	if resolved.Value != "" {
+		source := resolved.Source
+		if strings.HasPrefix(source, "env ") {
+			source = "from " + source
+		}
+		return "key ✓ " + source
+	}
+	if named.APIKey != nil {
+		if _, ok := credentials.CleanValue(*named.APIKey); ok {
+			return "key ✓ inline api_key"
+		}
+	}
+	where := "no api_key_env configured"
+	if envKey != "" {
+		where = "api_key_env " + envKey + " is unset"
+		if envFile != "" {
+			where += " and env_file " + envFile + " has no entry"
+		}
+	}
+	if len(resolved.Checked) > 0 {
+		where += " (" + strings.Join(resolved.Checked, "; ") + ")"
+	}
+	return "key ✗ " + where
+}
+
 // runServe starts the harness API daemon on the runtime socket.
 func runServe(stdout, stderr io.Writer) int {
 	daemon := server.NewServer()
@@ -316,8 +358,15 @@ func runDoctor(_ []string, stdout, stderr io.Writer) int {
 		for name := range cfg.Providers {
 			names = append(names, name)
 		}
+		sort.Strings(names)
 		fmt.Fprintf(stdout, "  • named providers: %s (select with GCODE_PROVIDER=<name>)\n",
 			strings.Join(names, ", "))
+		// Per-provider key status: the most common setup mistake is an
+		// api_key_env whose variable is not exported in this shell.
+		for _, name := range names {
+			fmt.Fprintf(stdout, "      %s: %s\n", name,
+				namedProviderKeyStatus(cfg.Providers[name]))
+		}
 	}
 
 	sessions, listErr := sessionstoreList(home)

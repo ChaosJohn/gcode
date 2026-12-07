@@ -1239,3 +1239,48 @@ BuildProvider(nil, …) 直接解引用 cfg.Provider —— TUI 恰好在 cfgErr
   `cannot send — provider unavailable: unknown provider "nonexistent"` 与
   `… parse config.toml: toml: …`，退出码 0。
 - 全仓 gate（gofmt/build/vet/test）通过。
+
+## M5 批次十七：named provider 凭据解析（用户实测 "no api key"）
+
+用户配置 `[providers.csi] api_key_env = "CSI_API_KEY"`，但该变量未在
+运行 gcode 的 shell 中导出 → provider 组装失败，会话内报
+"no api key (set api_key, api_key_env, or OPENAI_API_KEY)"。
+
+**上游契约**（jcode-provider-env / openrouter-runtime）：
+
+- `load_named_profile_api_key`：配置了 `env_file` 时走
+  `load_api_key_from_env_or_config`——**进程环境变量优先 → 配置目录
+  内的 env 文件**；未配置 `env_file` 时**只看环境变量**。
+- 配置文件路径 = `app_config_dir()/<env_file>`（`$JCODE_HOME/config/jcode`）。
+- 值清洗 `sanitize_secret_value`：去 Unicode 隐形字符（零宽/BOM/空白）
+  与一层引号；空值视为未找到。
+- 名字安全校验：`api_key_env` 仅 `[A-Z0-9_]`；`env_file` 不得含路径分隔符。
+- `auth = "none"` / `requires_api_key = false` → 允许无密钥（本地端点）。
+
+**移植内容**：
+
+1. 新包 internal/credentials：SanitizeSecret/CleanValue、IsSafeEnvKeyName、
+   IsSafeEnvFileName、ConfigDir/EnvFilePaths（`$GCODE_HOME/config/gcode`，
+   另容忍 `$GCODE_HOME/<file>`）、Lookup（`KEY=` / `export KEY=`、注释、
+   空行）、ResolveKey（env → 文件，返回来源与已检查位置清单）、
+   MissingKeyError（可操作报错）。
+2. buildNamedProvider 重写：env → 文件 → inline `api_key` → OPENAI_API_KEY
+   兜底；支持 `auth` = bearer/header/none、`auth_header`、`requires_api_key`、
+   以及 `headers` 透传到每个请求；`auth = "header"` 缺 auth_header 明确报错。
+3. 请求层：ChatCompletionsOptions 增 NoAuth/AuthHeader/Headers——无密钥
+   端点不发 Authorization，header 模式按配置头名发送（不加 Bearer）。
+4. doctor：逐 provider 显示密钥来源/缺失原因（
+   `key ✓ from env CSI_API_KEY`、`key ✓ file …`、`key ✗ api_key_env … is unset`、
+   `no key required (auth = none)`），不打印密钥本身。
+5. TUI：provider 失败时把**完整原因折行进转写**（靠状态栏会被截断），
+   状态栏保留一句提示；重复按 enter 不重复刷屏。
+6. 验证：credentials 单测（env/文件优先序、引号与隐形字符清洗、名字安全、
+   已检查位置）、appcore 六种模式单测（缺失/inline/env/文件/keyless/
+   header 缺 auth_header）、wire 层三种 auth 单测（无头/自定义头/Bearer）；
+   真 PTY e2e：用户同款配置 + 密钥仅存 env 文件 → 请求以
+   `Bearer sk-from-file` 通过、回复正常渲染；缺密钥 → 无 panic，
+   转写显示完整修复指引。
+
+偏差：`OPENAI_API_KEY` 兜底是我们既有的便利行为（上游 named provider 无此
+回退），保留但排在最后；env 文件额外容忍 `export ` 前缀；`env_file` 仅检查
+`KEY=` 形式（与上游一致）。

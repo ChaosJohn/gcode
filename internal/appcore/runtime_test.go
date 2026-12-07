@@ -93,3 +93,87 @@ func TestBuildProviderNilConfig(t *testing.T) {
 		t.Fatalf("error = %v", err)
 	}
 }
+
+// Named-provider key resolution: env, env file, keyless endpoints, and the
+// actionable error the user hit ("no api key" with only api_key_env set).
+func TestNamedProviderCredentialModes(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("GCODE_HOME", home)
+	t.Setenv("CSI_API_KEY", "")
+	t.Setenv("OPENAI_API_KEY", "")
+
+	named := func(envKey string) config.NamedProviderConfig {
+		base := "https://example.test/v1"
+		return config.NamedProviderConfig{
+			ProviderType: "openai-compatible",
+			BaseURL:      base,
+			APIKeyEnv:    &envKey,
+		}
+	}
+
+	// 1) Missing key: error names the variable and the keyless escape hatch.
+	_, err := buildNamedProvider("csi", named("CSI_API_KEY"), "")
+	if err == nil {
+		t.Fatal("expected a missing-key error")
+	}
+	for _, want := range []string{"csi", "CSI_API_KEY", `auth = "none"`} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("missing %q in: %v", want, err)
+		}
+	}
+
+	// 2) Key from the environment.
+	t.Setenv("CSI_API_KEY", "sk-env")
+	if _, err := buildNamedProvider("csi", named("CSI_API_KEY"), ""); err != nil {
+		t.Fatalf("env key: %v", err)
+	}
+
+	// 3) Key from the configured env file (env unset).
+	t.Setenv("CSI_API_KEY", "")
+	dir := filepath.Join(home, "config", "gcode")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "providers.env"),
+		[]byte("CSI_API_KEY=sk-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fileEnv := "providers.env"
+	fromFile := named("CSI_API_KEY")
+	fromFile.EnvFile = &fileEnv
+	if _, err := buildNamedProvider("csi", fromFile, ""); err != nil {
+		t.Fatalf("env file key: %v", err)
+	}
+
+	// 4) Keyless local endpoint via auth = none.
+	keyless := config.NamedProviderConfig{
+		ProviderType: "openai-compatible",
+		BaseURL:      "http://127.0.0.1:1234/v1",
+		Auth:         config.NamedAuthNone,
+	}
+	if _, err := buildNamedProvider("local", keyless, ""); err != nil {
+		t.Fatalf("keyless: %v", err)
+	}
+
+	// 5) requires_api_key = false behaves like auth = none.
+	noKey := false
+	optional := config.NamedProviderConfig{
+		ProviderType:   "openai-compatible",
+		BaseURL:        "http://127.0.0.1:1234/v1",
+		RequiresAPIKey: &noKey,
+	}
+	if _, err := buildNamedProvider("optional", optional, ""); err != nil {
+		t.Fatalf("requires_api_key=false: %v", err)
+	}
+
+	// 6) header auth requires auth_header.
+	headerMode := config.NamedProviderConfig{
+		ProviderType: "openai-compatible",
+		BaseURL:      "https://example.test/v1",
+		Auth:         config.NamedAuthHeader,
+	}
+	if _, err := buildNamedProvider("hdr", headerMode, ""); err == nil ||
+		!strings.Contains(err.Error(), "auth_header") {
+		t.Fatalf("header auth: %v", err)
+	}
+}

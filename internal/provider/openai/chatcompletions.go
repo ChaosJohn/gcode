@@ -28,9 +28,16 @@ const (
 
 // ChatCompletionsOptions is one chat-completions stream call.
 type ChatCompletionsOptions struct {
-	Model       string
-	BaseURL     string // e.g. https://api.deepseek.com/v1
-	APIKey      string
+	Model   string
+	BaseURL string // e.g. https://api.deepseek.com/v1
+	APIKey  string
+	// AuthHeader overrides the header carrying APIKey (default Authorization
+	// with a Bearer prefix). Ignored when NoAuth is set.
+	AuthHeader string
+	// NoAuth sends no credentials at all (keyless local endpoints).
+	NoAuth bool
+	// Headers are extra request headers for this endpoint.
+	Headers     map[string]string
 	System      string
 	Messages    []types.Message
 	Tools       []types.ToolDefinition
@@ -164,8 +171,18 @@ func ChatCompletionsStream(options ChatCompletionsOptions) error {
 		return err
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Authorization", "Bearer "+options.APIKey)
+	switch {
+	case options.NoAuth:
+		// Keyless endpoint: send no credential header.
+	case options.AuthHeader != "":
+		request.Header.Set(options.AuthHeader, options.APIKey)
+	default:
+		request.Header.Set("Authorization", "Bearer "+options.APIKey)
+	}
 	request.Header.Set("Accept", "text/event-stream")
+	for name, value := range options.Headers {
+		request.Header.Set(name, value)
+	}
 	client := options.HTTPClient
 	if client == nil {
 		client = http.DefaultClient
