@@ -5,6 +5,7 @@ package agent
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -375,4 +376,27 @@ func (p *interruptFakeProvider) Complete(turn provider.TurnRequest,
 		}
 	}
 	return emit(types.MessageEnd{})
+}
+
+// A provider that failed to assemble must surface an error, never a nil
+// dereference on the first message (the TUI/serve panic regression).
+func TestRunOnceWithoutProvider(t *testing.T) {
+	agentInstance := NewAgent(nil, NewRegistry())
+	final, err := agentInstance.RunOnce("hello")
+	if err == nil {
+		t.Fatal("nil provider should error")
+	}
+	if !errors.Is(err, ErrNoProvider) {
+		t.Fatalf("want ErrNoProvider, got %v", err)
+	}
+	if final != "" {
+		t.Fatalf("final = %q", final)
+	}
+	if !strings.Contains(err.Error(), "gcode doctor") {
+		t.Fatalf("error should point at doctor: %v", err)
+	}
+	// The user message is not poisoned into history on a blocked send.
+	if len(agentInstance.Messages) != 0 {
+		t.Fatalf("messages = %d", len(agentInstance.Messages))
+	}
 }

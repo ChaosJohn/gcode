@@ -123,6 +123,11 @@ func capToolOutputForHistory(toolName string, output toolcore.ToolOutput) toolco
 // running turn (upstream soft-interrupt semantics).
 var ErrInterrupted = errors.New("interrupted")
 
+// ErrNoProvider reports an agent whose provider never assembled (missing
+// credentials, unknown provider, bad config). RunOnce returns it instead of
+// dereferencing a nil provider.
+var ErrNoProvider = errors.New("no provider configured")
+
 // Interrupt requests a graceful stop at the next stream-event or tool-round
 // boundary. Safe to call from any goroutine.
 func (a *Agent) Interrupt() { a.interruptFlag.Store(true) }
@@ -130,6 +135,11 @@ func (a *Agent) Interrupt() { a.interruptFlag.Store(true) }
 func (a *Agent) RunOnce(userMessage string) (string, error) {
 	a.interruptFlag.Store(false)
 	a.LastInterrupted = false
+	if a.Provider == nil {
+		// Guards every host (TUI, serve, CLI): a provider that failed to
+		// assemble used to crash the process on the first message.
+		return "", fmt.Errorf("%w: provider failed to initialize — run `gcode doctor`", ErrNoProvider)
+	}
 	if strings.TrimSpace(userMessage) != "" {
 		a.AddMessage(types.RoleUser, []types.ContentBlock{types.TextBlock(userMessage)})
 	}

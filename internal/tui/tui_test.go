@@ -7,9 +7,12 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/ChaosJohn/gcode/internal/agent"
+	"github.com/ChaosJohn/gcode/internal/provider"
 	"github.com/ChaosJohn/gcode/internal/sessionstore"
 	"github.com/ChaosJohn/gcode/internal/types"
 )
@@ -264,4 +267,74 @@ func TestCursorSitsAfterInput(t *testing.T) {
 	if !strings.Contains(buf.String(), "turn)\x1b[0m\x1b[K") {
 		t.Fatalf("generating row padded:\n%q", buf.String()[buf.Len()-160:])
 	}
+}
+
+// A provider that fails to assemble must block sending with an explanation,
+// not crash on the first message (regression: nil provider SIGSEGV).
+func TestBuildChatAgentProviderFailure(t *testing.T) {
+	m, _ := testModel(t)
+	home := mHome(t)
+	// A named provider without base_url fails assembly.
+	config := "[providers.broken]\napi_key = \"k\"\n"
+	if err := os.WriteFile(filepath.Join(home, "config.toml"), []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GCODE_PROVIDER", "broken")
+	store := sessionstore.NewStore(sessionstore.Session{
+		ID: "noprov-1", Status: "active"}, home)
+	err := BuildChatAgent(m, store)
+	if err == nil {
+		t.Fatal("expected a provider assembly error")
+	}
+	if m.chatAgent != nil {
+		t.Fatal("chatAgent must stay nil when the provider failed")
+	}
+	if m.modelErr == "" || !strings.Contains(m.modelErr, "provider") {
+		t.Fatalf("modelErr = %q", m.modelErr)
+	}
+	// Sending explains itself instead of panicking or silently ignoring.
+	// (newChat/openSelected set the mode in the real flow.)
+	m.mode = viewChat
+	m.input = "hello"
+	m.handleKey("enter")
+	if !strings.Contains(m.statusMsg, "cannot send") {
+		t.Fatalf("status = %q", m.statusMsg)
+	}
+	if m.generating {
+		t.Fatal("blocked send must not enter generating state")
+	}
+}
+
+// A panic inside the turn goroutine is contained: the process survives, the
+// status explains it, and the terminal keeps its session.
+func TestRunTurnRecoversPanic(t *testing.T) {
+	m, _ := testModel(t)
+	m.mode = viewChat
+	m.chatAgent = agent.NewAgent(&panickingProvider{}, agent.NewRegistry())
+	m.runTurn("boom")
+	if m.generating {
+		t.Fatal("generating flag stuck after panic")
+	}
+	if !strings.Contains(m.statusMsg, "internal error") {
+		t.Fatalf("status = %q", m.statusMsg)
+	}
+	if !strings.Contains(strings.Join(m.transcript, "\n"), "turn aborted") {
+		t.Fatalf("transcript = %v", m.transcript)
+	}
+}
+
+// panickingProvider blows up mid-turn to exercise the recover path.
+type panickingProvider struct{}
+
+func (p *panickingProvider) Name() string              { return "panic" }
+func (p *panickingProvider) Model() string             { return "panic-1" }
+func (p *panickingProvider) SetModel(string) error     { return nil }
+func (p *panickingProvider) AvailableModels() []string { return nil }
+func (p *panickingProvider) SupportsImageInput() bool  { return false }
+func (p *panickingProvider) SupportsCompaction() bool  { return false }
+func (p *panickingProvider) Fork() provider.Provider   { return p }
+func (p *panickingProvider) InvalidateCredentials()    {}
+func (p *panickingProvider) Complete(turn provider.TurnRequest,
+	emit func(types.StreamEvent) error) error {
+	panic("provider exploded")
 }

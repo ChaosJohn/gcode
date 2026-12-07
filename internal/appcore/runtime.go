@@ -50,9 +50,8 @@ func LoadConfig() (*config.Config, error) {
 	return loaded, nil
 }
 
-// CLISystemPrompt is the compact base prompt for the headless CLI (the full
-// jcode prompt bundle ships with the TUI milestone).
-// CLISystemPrompt is the compact base prompt (exported for serve).
+// CLISystemPrompt is the compact base prompt for the headless CLI and the
+// TUI (the full jcode prompt bundle is a later milestone).
 const CLISystemPrompt = `You are gcode, a coding agent in the user's repository. Work directly with the tools available to you. Prefer the read/edit/write tools over shell redirection for file changes, and agentgrep over grep -r for repository searches. Be concise.`
 
 // BuildProvider constructs the configured provider from available
@@ -60,6 +59,11 @@ const CLISystemPrompt = `You are gcode, a coding agent in the user's repository.
 // codex (~/.codex/auth.json OAuth or CODEX_API_KEY), gemini (Code Assist
 // OAuth handshake on first call).
 func BuildProvider(cfg *config.Config, sessionID string) (provider.Provider, error) {
+	if cfg == nil {
+		// LoadConfig yields nil on a parse error; dereferencing it here used
+		// to panic before the caller could report the real problem.
+		return nil, fmt.Errorf("config unavailable (fix config.toml, see `gcode doctor`)")
+	}
 	selector := ""
 	if cfg.Provider.DefaultProvider != nil {
 		selector = strings.ToLower(strings.TrimSpace(*cfg.Provider.DefaultProvider))

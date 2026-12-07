@@ -1190,3 +1190,52 @@ DeepSeek 系端点在长上下文下偶尔把工具调用信封当纯文本打�
 
 偏差：中断粒度为事件边界（非字符级即时）；resize 重排不保留
 滚动位置。
+
+## M5 批次十六：修复 nil provider 崩溃（用户实测 SIGSEGV）
+
+用户实测 TUI 发首条消息即崩溃：
+
+```
+panic: runtime error: invalid memory address or nil pointer dereference
+agent.(*Agent).RunOnce  agent.go:184   ← a.Provider.Complete
+tui.ChatTurn            chat.go:88
+tui.(*Model).runTurn    tui.go:456
+```
+
+**根因**：三条 agent 组装路径中，CLI 的 appcore.Assemble 正确返回错误，
+而 TUI（chat.go）与 serve（server.go）把 provider 组装失败**吞掉**后
+继续用 nil provider 构造 agent；首条消息进入 RunOnce 即解引用崩溃。
+另有一处同类隐患：config.toml 解析失败时 LoadConfig 返回 nil cfg，
+BuildProvider(nil, …) 直接解引用 cfg.Provider —— TUI 恰好在 cfgErr 后
+仍调用它。
+
+**修复（四层）**：
+
+1. **Agent 兜底**：RunOnce 前置检查 a.Provider == nil，返回哨兵错误
+   ErrNoProvider（附 "run `gcode doctor`" 提示），不进 history、不崩。
+   所有宿主（TUI/serve/CLI）自动获益。
+2. **TUI 不吞错**：BuildChatAgent 返回 error；provider 失败时 transcript
+   照常加载历史、chatAgent 置 nil、modelErr 记录原因；enter 时状态栏
+   显示 "cannot send — provider unavailable: <原因>"，不再静默无响应或
+   崩溃。newChat/openSelected 同步展示该原因。
+3. **配置兜底**：BuildProvider(nil) 返回 "config unavailable (fix
+   config.toml, see `gcode doctor`)"；TUI 在 cfgErr 时不再调用
+   BuildProvider。
+4. **goroutine panic 兜底**：runTurn 增加 recover——回合 goroutine 内的
+   panic 不再杀死进程（此前会跳过 Run 的 defer，把终端留在 raw mode/
+   alternate screen），改为状态栏 "internal error: …" + 转写 "⚠ turn
+   aborted" 行，会话仍可继续。
+
+**验证**：
+
+- 回归单测：agent.TestRunOnceWithoutProvider（ErrNoProvider、无 history
+  污染）、tui.TestBuildChatAgentProviderFailure（chatAgent nil + cannot
+  send 提示）、tui.TestRunTurnRecoversPanic（recover 后状态干净、进程存活）、
+  appcore.TestBuildProviderNilConfig、server.TestServerSendMessageWithoutProvider
+  （error 信封而非崩溃）。
+- **对照复现**：用修复前提交建 worktree 编译，`GCODE_PROVIDER=nonexistent`
+  下打出与用户完全一致的三帧栈（agent.go:184 / chat.go:88 / tui.go:456）；
+  修复后同场景与 config 损坏场景均无 panic，分别显示
+  `cannot send — provider unavailable: unknown provider "nonexistent"` 与
+  `… parse config.toml: toml: …`，退出码 0。
+- 全仓 gate（gofmt/build/vet/test）通过。

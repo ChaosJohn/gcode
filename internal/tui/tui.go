@@ -50,6 +50,7 @@ type Model struct {
 	handle      *sessionstore.Store
 	chatAgent   *agent.Agent
 	modelName   string
+	modelErr    string     // non-empty: provider failed; sending is blocked
 	log         []logEntry // originals, for re-wrapping on resize
 	transcript  []string
 	input       string
@@ -397,8 +398,16 @@ func (m *Model) handleKey(key string) {
 				m.input = string(runes[:len(runes)-1])
 			}
 		case "enter":
-			if m.generating || m.chatAgent == nil ||
-				strings.TrimSpace(m.input) == "" {
+			if strings.TrimSpace(m.input) == "" || m.generating {
+				return
+			}
+			if m.chatAgent == nil {
+				// Provider never assembled: say why instead of ignoring the key.
+				if m.modelErr != "" {
+					m.statusMsg = "cannot send — " + m.modelErr
+				} else {
+					m.statusMsg = "cannot send — no chat session attached"
+				}
 				return
 			}
 			prompt := m.input
@@ -424,7 +433,12 @@ func (m *Model) newChat() {
 	if workingDir, err := os.Getwd(); err == nil {
 		store.Session.WorkingDir = workingDir
 	}
-	BuildChatAgent(m, store)
+	if err := BuildChatAgent(m, store); err != nil {
+		m.mode = viewChat
+		m.scrollBack = 0
+		m.statusMsg = "provider unavailable: " + err.Error()
+		return
+	}
 	m.mode = viewChat
 	m.scrollBack = 0
 	m.statusMsg = "new session (persisted on first message)"
@@ -441,14 +455,29 @@ func (m *Model) openSelected() {
 		m.statusMsg = fmt.Sprintf("cannot open %s: %v", session.ID, err)
 		return
 	}
-	BuildChatAgent(m, store)
+	buildErr := BuildChatAgent(m, store)
 	m.mode = viewChat
 	m.scrollBack = 0
+	if buildErr != nil {
+		m.statusMsg = "provider unavailable: " + buildErr.Error()
+		return
+	}
 	m.statusMsg = ""
 }
 
-// runTurn executes one agent turn off the input loop.
+// runTurn executes one agent turn off the input loop. A panic in this
+// goroutine would otherwise kill the process without running Run's deferred
+// terminal restore, leaving the shell in raw mode/alternate screen.
 func (m *Model) runTurn(prompt string) {
+	defer func() {
+		if r := recover(); r != nil {
+			m.generating = false
+			m.streaming.Reset()
+			m.statusMsg = fmt.Sprintf("internal error: %v — run `gcode doctor`", r)
+			m.pushTranscript(fmt.Sprintf("  ⚠ turn aborted: %v", r))
+			m.wake()
+		}
+	}()
 	defer func() {
 		m.generating = false
 		m.wake()

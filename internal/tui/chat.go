@@ -8,15 +8,24 @@ import (
 
 	"github.com/ChaosJohn/gcode/internal/agent"
 	"github.com/ChaosJohn/gcode/internal/appcore"
+	"github.com/ChaosJohn/gcode/internal/provider"
 	"github.com/ChaosJohn/gcode/internal/sessionstore"
 	"github.com/ChaosJohn/gcode/internal/types"
 )
 
-// BuildChatAgent attaches a fresh agent to an existing session store.
-func BuildChatAgent(m *Model, store *sessionstore.Store) {
+// BuildChatAgent attaches a fresh agent to an existing session store. The
+// transcript loads either way; a provider failure leaves chatAgent nil, sets
+// modelErr, and is returned so the view can explain why sending is blocked.
+func BuildChatAgent(m *Model, store *sessionstore.Store) error {
 	cfg, cfgErr := appcore.LoadConfig()
-	providerInstance, err := appcore.BuildProvider(cfg, store.Session.ID)
-	if err != nil || cfgErr != nil {
+	var providerInstance provider.Provider
+	var err error
+	if cfgErr != nil {
+		err = cfgErr // a parse error leaves cfg nil; do not call into it
+	} else {
+		providerInstance, err = appcore.BuildProvider(cfg, store.Session.ID)
+	}
+	if err != nil {
 		providerInstance = nil
 	}
 	registry := appcore.BuildRegistry()
@@ -45,6 +54,12 @@ func BuildChatAgent(m *Model, store *sessionstore.Store) {
 	}
 	if providerInstance != nil {
 		m.modelName = providerInstance.Model()
+	} else {
+		m.modelErr = fmt.Sprintf("provider unavailable: %v", err)
+		m.modelName = ""
+		m.handle = store
+		m.chatAgent = nil
+		return err
 	}
 	// Streaming deltas accumulate into the live pending line; the main
 	// loop redraws on wake.
@@ -78,6 +93,8 @@ func BuildChatAgent(m *Model, store *sessionstore.Store) {
 	}
 	m.handle = store
 	m.chatAgent = agentInstance
+	m.modelErr = ""
+	return nil
 }
 
 // ChatTurn runs one turn and persists the transcript.

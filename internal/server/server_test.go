@@ -5,8 +5,10 @@ package server
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -268,5 +270,51 @@ func TestServerAttachExistingSession(t *testing.T) {
 	first, _ := messages[0].(map[string]any)
 	if first["text"] != "earlier work" {
 		t.Fatalf("text: %v", first)
+	}
+}
+
+// A provider that failed to assemble surfaces an error envelope on
+// send_message instead of crashing the daemon (same nil-provider regression
+// as the TUI).
+func TestServerSendMessageWithoutProvider(t *testing.T) {
+	t.Setenv("GCODE_HOME", t.TempDir())
+	shortRT, err := os.MkdirTemp("", "gcode-rt-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(shortRT) })
+	t.Setenv("GCODE_RUNTIME_DIR", shortRT)
+	saved := BuildProviderHook
+	BuildProviderHook = func(string) (provider.Provider, error) {
+		return nil, errors.New("no credentials")
+	}
+	t.Cleanup(func() { BuildProviderHook = saved })
+	srv := NewServer()
+	if err := srv.Listen(); err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = srv.Serve() }()
+	t.Cleanup(srv.Close)
+	time.Sleep(50 * time.Millisecond)
+
+	c := dial(t, SocketPath())
+	c.send(map[string]any{"type": "create_session", "id": 30})
+	attached, err := c.receive(30, 2*time.Second)
+	if err != nil || attached["type"] != "attached" {
+		t.Fatalf("create: %v %v", attached, err)
+	}
+	session, _ := attached["session"].(map[string]any)
+	sessionID, _ := session["session_id"].(string)
+	c.send(map[string]any{"type": "send_message", "id": 31,
+		"session_id": sessionID, "message": "hello"})
+	reply, err := c.receive(31, 3*time.Second)
+	if err != nil {
+		t.Fatalf("reply: %v", err)
+	}
+	if reply["type"] != "error" {
+		t.Fatalf("want error envelope, got %v", reply)
+	}
+	if message, _ := reply["message"].(string); !strings.Contains(message, "provider") {
+		t.Fatalf("message = %q", message)
 	}
 }

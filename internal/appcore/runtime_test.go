@@ -84,3 +84,12 @@ func configWithNamed(name string, named config.NamedProviderConfig) *config.Conf
 func strPtrConfig(s string) *string { return &s }
 
 var _ = os.Environ
+
+// A nil config (parse failure) must error, not panic.
+func TestBuildProviderNilConfig(t *testing.T) {
+	if _, err := BuildProvider(nil, "s-1"); err == nil {
+		t.Fatal("nil config should error")
+	} else if !strings.Contains(err.Error(), "config") {
+		t.Fatalf("error = %v", err)
+	}
+}
