@@ -1,0 +1,36 @@
+cmd/gcode/commands.go
+  h_24be5f9e02d8b0 22-23,138-177,361,364-369
+docs/port/PARITY_M2.md
+  h_24be5f9e02d8b0 1242-1286
+internal/appcore/runtime.go
+  h_24be5f9e02d8b0 18,108,110-122,126-129,138-154,160-162,164-165,167-178
+internal/appcore/runtime_test.go
+  h_24be5f9e02d8b0 96-179
+internal/credentials/credentials.go
+  h_24be5f9e02d8b0 1-214
+internal/credentials/credentials_test.go
+  h_24be5f9e02d8b0 1-143
+internal/provider/adapters.go
+  h_24be5f9e02d8b0 122-128,202-204
+internal/provider/openai/chatcompletions.go
+  h_24be5f9e02d8b0 31-40,174-181,183-185
+internal/provider/openai/chatcompletions_test.go
+  h_24be5f9e02d8b0 177-235
+internal/tui/chat.go
+  h_24be5f9e02d8b0 59,98
+internal/tui/tui.go
+  h_24be5f9e02d8b0 54,210-234,434-437,469,492
+internal/tui/tui_test.go
+  h_24be5f9e02d8b0 341-380
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0f30063663ec713e9cc2be3283d9b6e0ca03487c",
+  "prompts": {},
+  "humans": {
+    "h_24be5f9e02d8b0": {
+      "author": "Chaos John <chaosjohn.yjh@iclpud.com>"
+    }
+  }
+}
