@@ -1,0 +1,22 @@
+docs/port/PARITY_M2.md
+  h_24be5f9e02d8b0 1324-1354
+internal/tui/chat.go
+  h_24be5f9e02d8b0 77-82,94-99
+internal/tui/diff.go
+  h_24be5f9e02d8b0 1-326
+internal/tui/diff_test.go
+  h_24be5f9e02d8b0 1-181
+internal/tui/tui.go
+  h_24be5f9e02d8b0 87-90,214-265
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "d7bb9941536289a3d84a803507130eb4178d53d4",
+  "prompts": {},
+  "humans": {
+    "h_24be5f9e02d8b0": {
+      "author": "Chaos John <chaosjohn.yjh@iclpud.com>"
+    }
+  }
+}
