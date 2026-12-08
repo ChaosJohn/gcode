@@ -74,7 +74,12 @@ func BuildChatAgent(m *Model, store *sessionstore.Store) error {
 	}
 	// Tool activity: "⚙ name …" on start, then the completion line.
 	agentInstance.Hooks.OnToolStart = func(call types.ToolCall) {
-		m.pushTranscript(fmt.Sprintf("  ⚙ %s …", call.Name))
+		m.pushToolLine(fmt.Sprintf("  ⚙ %s …", call.Name))
+		// Edit-style calls show their change inline (upstream ui_diff):
+		// colored lines with "N- "/"N+ " prefixes, capped per tool call.
+		if diff := DiffLinesFromToolInput(call.Name, call.Input); len(diff) > 0 {
+			m.recordDiff(diff)
+		}
 	}
 	agentInstance.Hooks.OnToolEnd = func(call types.ToolCall, summary string, isErr bool) {
 		marker := "✓"
@@ -86,7 +91,12 @@ func BuildChatAgent(m *Model, store *sessionstore.Store) error {
 		if len(runes) > 80 {
 			detail = string(runes[:79]) + "…"
 		}
-		m.pushTranscript(fmt.Sprintf("  ⚙ %s %s %s", call.Name, marker, detail))
+		line := fmt.Sprintf("  ⚙ %s %s %s", call.Name, marker, detail)
+		if counts := FormatDiffSummary(DiffCounts(
+			DiffLinesFromToolInput(call.Name, call.Input))); counts != "" {
+			line += " · " + counts
+		}
+		m.pushToolLine(strings.TrimRight(line, " "))
 	}
 	agentInstance.Hooks.OnStatus = func(message string) {
 		m.statusMsg = message

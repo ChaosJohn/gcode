@@ -84,6 +84,10 @@ func (m *Model) rebuildTranscript() {
 			m.pushUserEchoLines(entry.text)
 		case "assistant":
 			m.pushAssistantLines(entry.text)
+		case "diffadd":
+			m.transcript = append(m.transcript, m.renderDiffRows(DiffAdd, entry.text)...)
+		case "diffdel":
+			m.transcript = append(m.transcript, m.renderDiffRows(DiffDel, entry.text)...)
 		default:
 			m.transcript = append(m.transcript, entry.text)
 		}
@@ -205,6 +209,58 @@ func (m *Model) pushAssistantLines(text string) {
 			m.transcript = append(m.transcript, "  "+line)
 		}
 	}
+}
+
+// pushToolLine records and renders one tool-activity row.
+func (m *Model) pushToolLine(line string) {
+	m.log = append(m.log, logEntry{kind: "tool", text: line})
+	m.transcript = append(m.transcript, line)
+	m.wake()
+}
+
+// recordDiff renders an edit tool's change inline: indented diff rows, capped
+// with a "... N more lines" tail so one huge patch cannot flood the view.
+func (m *Model) recordDiff(lines []DiffLine) {
+	shown := lines
+	truncated := 0
+	if len(shown) > maxDiffLinesPerTool {
+		truncated = len(shown) - maxDiffLinesPerTool
+		shown = shown[:maxDiffLinesPerTool]
+	}
+	for _, line := range shown {
+		m.log = append(m.log, logEntry{kind: diffLogKind(line.Kind),
+			text: line.Prefix + line.Content})
+		m.transcript = append(m.transcript,
+			m.renderDiffRows(line.Kind, line.Prefix+line.Content)...)
+	}
+	if truncated > 0 {
+		m.pushToolLine(fmt.Sprintf("      … %d more diff lines", truncated))
+	}
+	m.wake()
+}
+
+// diffLogKind maps a kind to its log tag.
+func diffLogKind(kind DiffLineKind) string {
+	if kind == DiffAdd {
+		return "diffadd"
+	}
+	return "diffdel"
+}
+
+// renderDiffRows colors and wraps one diff row; long rows wrap with the
+// same indent and stay colored.
+func (m *Model) renderDiffRows(kind DiffLineKind, text string) []string {
+	width := m.cols - 12
+	if width < 20 {
+		width = 40
+	}
+	color := diffColor(kind)
+	wrapped := wrapLine(text, width)
+	rows := make([]string, 0, len(wrapped))
+	for _, row := range wrapped {
+		rows = append(rows, "      "+color+row+"\x1b[0m")
+	}
+	return rows
 }
 
 // pushNotice renders a multi-line diagnostic into the transcript so long

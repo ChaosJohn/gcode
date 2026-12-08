@@ -1321,3 +1321,34 @@ BuildProvider(nil, …) 直接解引用 cfg.Provider —— TUI 恰好在 cfgErr
 /agents /colors /hotkeys /voice /ssh /git /commit 系列 /splitview
 /swarm 系列等），它们需要面板、编辑器或子代理编排；命令自动补全、
 命令历史（↑ 召回）尚未实现。
+
+## M5 批次十九：工具 diff 展示
+
+移植 jcode-tui `ui_diff.rs` 的渲染语义（internal/tui/diff.go）：
+
+1. **字符串差异**（`generate_diff_lines_from_strings`）：Myers O(ND) 最短路
+   编辑脚本（纯 Go 实现，无第三方依赖）；上游前缀规则——删除行
+   `{源行号}- `、新增行 `{目标行号}+ `；空白行丢弃、内容去首尾空白、
+   未变更行不输出。超长输入（>4000 行）回退 delete-then-insert 脚本。
+2. **补丁解析**（`collect_diff_lines`）：统一 diff 与 apply_patch 双格式；
+   跳过 `diff --git`/`index`/`---`/`+++`/`@@`/`***`/`\ No newline`；识别
+   `*** Add File:`/`*** Update File:`/`*** Delete File:` 与 `+++`/`---`
+   的文件名并挂到该行。
+3. **工具分发**：edit（old/new_string）、write（空 → content 全新增）、
+   apply_patch/patch（补丁文本）、replace（gcode 自有工具，pattern/
+   replacement 视作 -/+ 对）。
+4. **配色**：新增 `RGB(100,200,100)`、删除 `RGB(200,100,100)`
+   （与上游 diff_add_color/diff_del_color 一致），truecolor ANSI。
+5. **渲染**：编辑类工具调用在 `⚙ name …` 之后内联彩色 diff 行（缩进 6 列、
+   超宽折行保持配色），单次调用最多 40 行，超出显示
+   `… N more diff lines`；工具结束行追加 `· 1+ 1-` 计数摘要。
+6. **resize 友好**：diff 行以 `{prefix}{content}` 原文入 log（tag
+   diffadd/diffdel），重排时重新着色折行，不会把 ANSI 序列截断在行中。
+7. 验证：单测覆盖 Myers 脚本（前缀/顺序/未变更行省略）、空行丢弃、
+   write 全新增、工具分发型、统一 diff 与 apply_patch 解析（含文件路径）、
+   超大输入回退、转写渲染（红/绿配色、计数摘要）、40 行封顶；
+   真 PTY e2e：让真实 edit 工具改文件，转写显示
+   `1- hello world` / `1+ hello brave world` 且文件内容确已变更。
+
+偏差：未移植 pinned diff pane（侧栏固定差异面板）、跳转/展开交互与
+edit_stats 累计统计；diff 为行级（无字符级高亮）。
